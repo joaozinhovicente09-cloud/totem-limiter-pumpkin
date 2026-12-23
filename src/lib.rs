@@ -18,8 +18,8 @@ use pumpkin_plugin_api::{
     permission::{Permission, PermissionDefault, PermissionLevel},
     player::Player,
     scheduler,
-    sounds::{Sound, SoundCategory},
     text::{NamedColor, TextComponent},
+    wit::pumpkin::plugin::sounds::SoundCategory,
 };
 use serde::{Deserialize, Serialize};
 use tracing::info;
@@ -478,8 +478,8 @@ async fn enforce_player(
             player.send_system_message(alert, true);
 
             if fx_enabled {
-                player.play_sound(
-                    Sound::BlockNoteBlockPling,
+                player.play_custom_sound(
+                    "minecraft:block.note_block.pling",
                     SoundCategory::Players,
                     0.5,
                     0.65,
