@@ -1,0 +1,27 @@
+[package]
+name = "totem_limiter"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+pumpkin-plugin-api = "0.2.1+26.3-26.51"
+tracing = "0.1"
+
+[profile.release]
+lto = true[package]
+name = "totem_limiter"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+pumpkin-plugin-api = "0.2.1+26.3-26.51"
+tracing = "0.1"
+
+[profile.release]
+lto = true
