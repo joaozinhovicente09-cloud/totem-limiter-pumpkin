@@ -112,7 +112,7 @@ impl CommandHandler for StatusExecutor {
             let s = state().lock().unwrap();
             (s.default_limit, s.player_overrides.len())
         };
-        sender.send_message(TextComponent::text(format!(
+        sender.send_message(TextComponent::text(&format!(
             "Limite padrão atual: {default_limit} totem(ns). Exceções por jogador: {overrides_count}."
         )));
         Ok(1)
