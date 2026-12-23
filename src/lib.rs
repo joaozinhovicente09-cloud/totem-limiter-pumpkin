@@ -52,14 +52,14 @@ pub fn handle_op_command(is_op: bool, args: &[&str]) -> Result<String, &'static 
     }
 
     match args {
+        ["res"] => {
+            reset_limits();
+            Ok("Limites de totens resetados para o padrão.".to_string())
+        }
         [qty] => {
             let limit: usize = qty.parse().map_err(|_| "Quantidade inválida.")?;
             set_default_limit(limit);
             Ok(format!("Limite padrão de totens definido para {limit}."))
-        }
-        ["res"] => {
-            reset_limits();
-            Ok("Limites de totens resetados para o padrão.".to_string())
         }
         [nick, qty] => {
             let limit: usize = qty.parse().map_err(|_| "Quantidade inválida.")?;
@@ -73,17 +73,20 @@ pub fn handle_op_command(is_op: bool, args: &[&str]) -> Result<String, &'static 
 struct TotemLimiterPlugin;
 
 impl Plugin for TotemLimiterPlugin {
+    fn new() -> Self {
+        Self
+    }
+
     fn metadata(&self) -> PluginMetadata {
         PluginMetadata {
             name: "totem-limiter".into(),
             version: "0.1.0".into(),
             authors: vec!["TakiroWD".into()],
             description: "Limita a quantidade de totens por jogador no Pumpkin.".into(),
-            ..Default::default()
         }
     }
 
-    async fn on_load(&mut self, _ctx: Context) -> Result<(), String> {
+    fn on_load(&mut self, _ctx: Context) -> Result<(), String> {
         info!("TotemLimiter carregado.");
         Ok(())
     }
