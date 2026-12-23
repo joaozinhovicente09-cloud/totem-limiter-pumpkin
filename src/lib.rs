@@ -1,9 +1,8 @@
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 
 use pumpkin_plugin_api::{
-    Context, ItemStack, Plugin, PluginMetadata, Server,
+    Context, ItemStack, PersistentDataHolder, Plugin, PluginMetadata, Server,
     command::{
         Arg, ArgumentType, Command, CommandError, CommandNode, CommandSender, ConsumedArgs,
         StringType,
@@ -13,7 +12,7 @@ use pumpkin_plugin_api::{
     common::{GameMode, Hand, RgbColor},
     events::{
         EventHandler, EventPriority, EventRef, InventoryClickEvent, InventoryCloseEvent,
-        PlayerJoinEvent, PlayerSwapHandsEvent,
+        PlayerJoinEvent, PlayerSwapHandsEvent, WorldLoadEvent,
     },
     particles::Particle,
     permission::{Permission, PermissionDefault, PermissionLevel},
@@ -23,10 +22,12 @@ use pumpkin_plugin_api::{
     text::{NamedColor, TextComponent},
 };
 use serde::{Deserialize, Serialize};
-use tracing::{info, warn};
+use tracing::info;
 
-const DEFAULT_CHECK_PERIOD_TICKS: u64 = 10; // 0.5 segundos (20 ticks = 1s)
+const DEFAULT_CHECK_PERIOD_TICKS: u64 = 10; // a cada 0.5 segundos (20 ticks = 1s)
 const NOTIFY_COOLDOWN_TICKS: i32 = 20; // 1 segundo anti-spam
+const DATA_NAMESPACE: &str = "totem-limiter";
+const DATA_KEY: &str = "config";
 
 // Paleta Tema Pumpkin
 const PUMPKIN_ORANGE: RgbColor = RgbColor { r: 255, g: 117, b: 24 };
@@ -76,7 +77,7 @@ impl Default for PluginConfig {
 
 struct RuntimeState {
     config: PluginConfig,
-    data_folder: Option<PathBuf>,
+    config_loaded: bool,
     last_notify_tick: HashMap<String, i32>,
     total_removed: u64,
 }
@@ -86,7 +87,7 @@ fn state() -> &'static Mutex<RuntimeState> {
     STATE.get_or_init(|| {
         Mutex::new(RuntimeState {
             config: PluginConfig::default(),
-            data_folder: None,
+            config_loaded: false,
             last_notify_tick: HashMap::new(),
             total_removed: 0,
         })
@@ -98,46 +99,54 @@ fn pending_checks() -> &'static Mutex<HashSet<String>> {
     PENDING.get_or_init(|| Mutex::new(HashSet::new()))
 }
 
-fn config_path(folder: &PathBuf) -> PathBuf {
-    folder.join("config.json")
-}
+async fn load_config_if_needed<H: PersistentDataHolder>(holder: &H) {
+    if state().lock().unwrap().config_loaded {
+        return;
+    }
 
-fn load_config_from_disk(folder_str: String) {
-    let folder = PathBuf::from(folder_str);
-    let path = config_path(&folder);
+    let raw_opt = holder.get_string(DATA_NAMESPACE, DATA_KEY).await;
 
-    let loaded = match std::fs::read_to_string(&path) {
-        Ok(raw) => match serde_json::from_str::<PluginConfig>(&raw) {
-            Ok(cfg) => Some(cfg),
-            Err(err) => {
-                warn!("TotemLimiter: config.json inválido, usando padrão: {err}");
+    let new_period = {
+        let mut st = state().lock().unwrap();
+        if st.config_loaded {
+            return;
+        }
+        st.config_loaded = true;
+        if let Some(raw) = raw_opt {
+            if let Ok(mut cfg) = serde_json::from_str::<PluginConfig>(&raw) {
+                cfg.check_period_ticks = cfg.check_period_ticks.clamp(2, 200);
+                let period = cfg.check_period_ticks;
+                st.config = cfg;
+                Some(period)
+            } else {
                 None
             }
-        },
-        Err(_) => None,
+        } else {
+            None
+        }
     };
 
-    let mut st = state().lock().unwrap();
-    st.data_folder = Some(folder);
-    if let Some(mut cfg) = loaded {
-        cfg.check_period_ticks = cfg.check_period_ticks.clamp(2, 200);
-        st.config = cfg;
+    if let Some(period) = new_period {
+        if period != DEFAULT_CHECK_PERIOD_TICKS {
+            reschedule_task(period);
+        }
     }
 }
 
-fn save_config_to_disk() {
-    let (folder_opt, cfg) = {
-        let st = state().lock().unwrap();
-        (st.data_folder.clone(), st.config.clone())
+async fn save_config_to_server(server: &Server) {
+    let cfg = {
+        let mut st = state().lock().unwrap();
+        st.config_loaded = true;
+        st.config.clone()
     };
-    let Some(folder) = folder_opt else {
+
+    let Ok(json) = serde_json::to_string(&cfg) else {
         return;
     };
-    if std::fs::create_dir_all(&folder).is_err() {
-        return;
-    }
-    if let Ok(json) = serde_json::to_string_pretty(&cfg) {
-        let _ = std::fs::write(config_path(&folder), json);
+
+    let worlds = server.get_all_worlds();
+    if let Some(world) = worlds.first() {
+        world.set_string(DATA_NAMESPACE, DATA_KEY, &json).await;
     }
 }
 
@@ -388,7 +397,6 @@ async fn enforce_player(
         if !used_fallback_slots {
             player_inv.set_storage_contents(storage).await;
         }
-        // Verificação auto-corretiva slot a slot (garante que o slot realmente atualizou no host)
         for idx in cleared_indices {
             if let Some(left) = player.get_inventory_item(idx as u8) {
                 if is_totem(&left).await {
@@ -467,7 +475,6 @@ async fn enforce_player(
                 .add_child(tc_amber(" totem(ns) atingido! "))
                 .add_child(tc_red(&format!("{removed} {verb}")).bold(true));
 
-            // Action bar acima da hotbar
             player.send_system_message(alert, true);
 
             if fx_enabled {
@@ -493,6 +500,13 @@ async fn enforce_player(
 }
 
 async fn enforce_all_players(server: &Server, bypass_cooldown: bool) {
+    if !state().lock().unwrap().config_loaded {
+        let worlds = server.get_all_worlds();
+        if let Some(world) = worlds.first() {
+            load_config_if_needed(world).await;
+        }
+    }
+
     if !is_enabled() || server.get_player_count() == 0 {
         return;
     }
@@ -538,8 +552,17 @@ fn reschedule_task(period_ticks: u64) {
 }
 
 // ==========================================
-// EVENT HANDLERS (RESPOSTA INSTANTÂNEA)
+// EVENT HANDLERS
 // ==========================================
+
+struct WorldLoadHandler;
+impl EventHandler<WorldLoadEvent> for WorldLoadHandler {
+    async fn handle(&self, _server: Server, event: EventRef<'_, WorldLoadEvent>) {
+        if let Ok(ev) = event.get() {
+            load_config_if_needed(&ev.target_world).await;
+        }
+    }
+}
 
 struct JoinHandler;
 impl EventHandler<PlayerJoinEvent> for JoinHandler {
@@ -666,7 +689,7 @@ impl CommandHandler for SetDefaultExecutor {
             let mut st = state().lock().unwrap();
             st.config.default_limit = limit;
         }
-        save_config_to_disk();
+        save_config_to_server(&server).await;
         enforce_all_players(&server, true).await;
 
         sender.send_message(msg_info(vec![
@@ -692,7 +715,7 @@ impl CommandHandler for ResetExecutor {
             st.config.default_limit = 1;
             st.config.player_overrides.clear();
         }
-        save_config_to_disk();
+        save_config_to_server(&server).await;
         enforce_all_players(&server, true).await;
 
         sender.send_message(msg_info(vec![
@@ -788,7 +811,7 @@ impl CommandHandler for SetPlayerExecutor {
                 .player_overrides
                 .insert(nick.to_lowercase(), limit);
         }
-        save_config_to_disk();
+        save_config_to_server(&server).await;
         if let Some(player) = server.get_player_by_name(&nick) {
             enforce_player(&player, Some(&server), true).await;
         }
@@ -821,7 +844,7 @@ impl CommandHandler for ClearPlayerExecutor {
                 .remove(&nick.to_lowercase())
                 .is_some()
         };
-        save_config_to_disk();
+        save_config_to_server(&server).await;
         if let Some(player) = server.get_player_by_name(&nick) {
             enforce_player(&player, Some(&server), true).await;
         }
@@ -919,14 +942,14 @@ impl CommandHandler for SetModeExecutor {
     async fn handle(
         &self,
         sender: CommandSender,
-        _server: Server,
+        server: Server,
         _args: ConsumedArgs,
     ) -> Result<i32, CommandError> {
         {
             let mut st = state().lock().unwrap();
             st.config.mode = self.0;
         }
-        save_config_to_disk();
+        save_config_to_server(&server).await;
         let label = match self.0 {
             ExcessMode::Remove => "Remover (destrói o excesso)",
             ExcessMode::Drop => "Dropar (solta no chão)",
@@ -952,7 +975,7 @@ impl CommandHandler for SetCreativeBypassExecutor {
             let mut st = state().lock().unwrap();
             st.config.creative_bypass = self.0;
         }
-        save_config_to_disk();
+        save_config_to_server(&server).await;
         if !self.0 {
             enforce_all_players(&server, true).await;
         }
@@ -970,14 +993,14 @@ impl CommandHandler for SetFxExecutor {
     async fn handle(
         &self,
         sender: CommandSender,
-        _server: Server,
+        server: Server,
         _args: ConsumedArgs,
     ) -> Result<i32, CommandError> {
         {
             let mut st = state().lock().unwrap();
             st.config.fx_enabled = self.0;
         }
-        save_config_to_disk();
+        save_config_to_server(&server).await;
         sender.send_message(msg_info(vec![
             tc_green("✔ "),
             tc_peach("Partículas e som de aviso: "),
@@ -1000,7 +1023,7 @@ impl CommandHandler for ToggleExecutor {
             st.config.enabled = !st.config.enabled;
             st.config.enabled
         };
-        save_config_to_disk();
+        save_config_to_server(&server).await;
         if now_enabled {
             enforce_all_players(&server, true).await;
         }
@@ -1022,7 +1045,7 @@ impl CommandHandler for SetIntervalExecutor {
     async fn handle(
         &self,
         sender: CommandSender,
-        _server: Server,
+        server: Server,
         args: ConsumedArgs,
     ) -> Result<i32, CommandError> {
         let ticks = extract_int(&args, "ticks", 2, 200)? as u64;
@@ -1030,7 +1053,7 @@ impl CommandHandler for SetIntervalExecutor {
             let mut st = state().lock().unwrap();
             st.config.check_period_ticks = ticks;
         }
-        save_config_to_disk();
+        save_config_to_server(&server).await;
         reschedule_task(ticks);
 
         sender.send_message(msg_info(vec![
@@ -1061,12 +1084,16 @@ impl Plugin for TotemLimiterPlugin {
             authors: vec!["TakiroWD".into()],
             description: "Limita a quantidade de totens por jogador no Pumpkin.".into(),
             dependencies: Vec::new(),
-            permissions: vec!["fs.read.data".into(), "fs.write.data".into()],
+            permissions: Vec::new(), // Zero permissões WASI -> plug-and-play em hosts como mcsh.gg
         }
     }
 
     async fn on_load(&self, context: Context) -> pumpkin_plugin_api::Result<()> {
-        load_config_from_disk(context.get_data_folder());
+        let server = context.get_server();
+        let worlds = server.get_all_worlds();
+        if let Some(world) = worlds.first() {
+            load_config_if_needed(world).await;
+        }
 
         context.register_permission(&Permission {
             node: "totem-limiter:command".to_string(),
@@ -1141,6 +1168,7 @@ impl Plugin for TotemLimiterPlugin {
             .register_command(command, "totem-limiter:command".to_string())
             .await;
 
+        context.register_event_handler(WorldLoadHandler, EventPriority::Normal, false);
         context.register_event_handler(JoinHandler, EventPriority::Normal, false);
         context.register_event_handler(InventoryCloseHandler, EventPriority::Normal, false);
         context.register_event_handler(InventoryClickHandler, EventPriority::Normal, false);
@@ -1153,8 +1181,8 @@ impl Plugin for TotemLimiterPlugin {
         Ok(())
     }
 
-    async fn on_unload(&self, _context: Context) -> pumpkin_plugin_api::Result<()> {
-        save_config_to_disk();
+    async fn on_unload(&self, context: Context) -> pumpkin_plugin_api::Result<()> {
+        save_config_to_server(&context.get_server()).await;
         if let Some(task_id) = TASK_ID.lock().unwrap().take() {
             scheduler::cancel_task(task_id);
         }
