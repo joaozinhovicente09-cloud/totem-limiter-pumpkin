@@ -19,8 +19,25 @@ jobs:
       - name: Build WASM
         run: cargo build --release --target wasm32-wasip3
 
+      - name: Export pumpkin-plugin-api signatures
+        run: |
+          API_DIR=$(find "${CARGO_HOME:-$HOME/.cargo}/registry/src" -maxdepth 2 -type d -name "pumpkin-plugin-api-*" | head -n 1 || true)
+          {
+            echo "API_DIR=$API_DIR"
+            if [ -n "$API_DIR" ]; then
+              echo "=== FILES ==="
+              find "$API_DIR" -maxdepth 4 \( -name "*.rs" -o -name "*.wit" \) | sort
+              echo "=== SIGNATURES ==="
+              grep -rnE "^[[:space:]]*(pub )?(async )?(fn|struct|enum|trait|type) " "$API_DIR/src" || true
+              echo "=== WIT ==="
+              find "$API_DIR" -name "*.wit" -exec sh -c 'echo "--- $1 ---"; cat "$1"' _ {} \; || true
+            fi
+          } > api_reference.txt
+
       - name: Upload plugin
         uses: actions/upload-artifact@v4
         with:
           name: totem_limiter
-          path: target/wasm32-wasip3/release/totem_limiter.wasm
+          path: |
+            target/wasm32-wasip3/release/totem_limiter.wasm
+            api_reference.txt
