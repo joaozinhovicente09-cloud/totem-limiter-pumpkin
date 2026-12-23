@@ -1,5 +1,7 @@
+use pumpkin_plugin_api::{Context, Plugin, PluginMetadata, register_plugin};
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
+use tracing::info;
 
 struct State {
     default_limit: usize,
@@ -68,20 +70,23 @@ pub fn handle_op_command(is_op: bool, args: &[&str]) -> Result<String, &'static 
     }
 }
 
-#[derive(Default)]
 struct TotemLimiterPlugin;
 
-#[plugin_impl]
 impl Plugin for TotemLimiterPlugin {
-    fn on_load(&mut self, _server: &ServerApi) -> Result<(), String> {
-        tracing::info!("TotemLimiter carregado.");
+    fn metadata(&self) -> PluginMetadata {
+        PluginMetadata {
+            name: "totem-limiter".into(),
+            version: "0.1.0".into(),
+            authors: vec!["TakiroWD".into()],
+            description: "Limita a quantidade de totens por jogador no Pumpkin.".into(),
+            ..Default::default()
+        }
+    }
+
+    async fn on_load(&mut self, _ctx: Context) -> Result<(), String> {
+        info!("TotemLimiter carregado.");
         Ok(())
     }
 }
 
-metadata! {
-    name: "totem_limiter",
-    version: "0.1.0",
-    authors: ["TakiroWD"],
-    description: "Limita a quantidade de totens por jogador no Pumpkin."
-}
+register_plugin!(TotemLimiterPlugin);
