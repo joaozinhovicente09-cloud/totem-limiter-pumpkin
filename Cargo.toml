@@ -7,7 +7,7 @@ edition = "2024"
 crate-type = ["cdylib"]
 
 [dependencies]
-pumpkin-plugin-api = { path = "../Pumpkin/crates/pumpkin-plugin-api", version = "0.3" }
+pumpkin-plugin-api = "0.3.0+26.4-26.70"
 tracing = "0.1"
 
 [profile.release]
