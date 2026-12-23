@@ -5,8 +5,9 @@ use pumpkin_plugin_api::{
     Context, Plugin, PluginMetadata, Server,
     command::{
         Arg, ArgumentType, Command, CommandError, CommandNode, CommandSender, ConsumedArgs,
-        Number, StringType,
+        StringType,
     },
+    command_wit::Number,
     commands::CommandHandler,
     item::ItemStackExt,
     permission::{Permission, PermissionDefault, PermissionLevel},
@@ -145,10 +146,6 @@ async fn enforce_all_players(server: &Server) {
     for player in server.get_all_players() {
         enforce_player(&player).await;
     }
-}
-
-async fn enforce_task(server: Server) {
-    enforce_all_players(&server).await;
 }
 
 fn extract_limit(args: &ConsumedArgs, key: &str) -> Result<usize, CommandError> {
@@ -313,8 +310,13 @@ impl Plugin for TotemLimiterPlugin {
             .register_command(command, "totem-limiter:command".to_string())
             .await;
 
-        let task_id =
-            scheduler::schedule_repeating_task(CHECK_PERIOD_TICKS, CHECK_PERIOD_TICKS, enforce_task);
+        let task_id = scheduler::schedule_repeating_task(
+            CHECK_PERIOD_TICKS,
+            CHECK_PERIOD_TICKS,
+            |server| async move {
+                enforce_all_players(&server).await;
+            },
+        );
         *TASK_ID.lock().unwrap() = Some(task_id);
 
         info!("TotemLimiter carregado.");
