@@ -1,32 +1,26 @@
-name: Build Pumpkin WASM
+name: Build Pumpkin Plugin
 
 on:
-  workflow_dispatch:
   push:
-    branches: [main]
+    branches: [ "main", "master" ]
+  workflow_dispatch:
 
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout Pumpkin
-        uses: actions/checkout@v4
-        with:
-          repository: Pumpkin-MC/Pumpkin
-          path: Pumpkin
-      - name: Checkout totem-limiter
-        uses: actions/checkout@v4
-        with:
-          path: totem-limiter
-      - name: Install Rust WASM target
+      - uses: actions/checkout@v4
+
+      - name: Setup Rust (stable + wasm32-wasip3)
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: wasm32-wasip2
-      - name: Build release
-        working-directory: totem-limiter
-        run: cargo build --release --target wasm32-wasip2
-      - name: Upload artifact
+          targets: wasm32-wasip3
+
+      - name: Build WASM
+        run: cargo build --release --target wasm32-wasip3
+
+      - name: Upload plugin
         uses: actions/upload-artifact@v4
         with:
-          name: totem-limiter-wasm
-          path: totem-limiter/target/wasm32-wasip2/release/totem_limiter.wasm
+          name: totem_limiter
+          path: target/wasm32-wasip3/release/totem_limiter.wasm
