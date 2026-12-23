@@ -80,7 +80,7 @@ impl Plugin for TotemLimiterPlugin {
     fn metadata(&self) -> PluginMetadata {
         PluginMetadata {
             name: "totem-limiter".into(),
-            version: "0.2.1".into(),
+            version: "0.3.0".into(),
             authors: vec!["TakiroWD".into()],
             description: "Limita a quantidade de totens por jogador no Pumpkin.".into(),
             dependencies: Vec::new(),
@@ -88,7 +88,7 @@ impl Plugin for TotemLimiterPlugin {
         }
     }
 
-    fn on_load(&self, _ctx: Context) -> Result<(), String> {
+    async fn on_load(&self, _ctx: Context) -> Result<(), String> {
         info!("TotemLimiter carregado.");
         Ok(())
     }
