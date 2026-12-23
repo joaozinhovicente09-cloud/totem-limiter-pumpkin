@@ -1,3 +1,4 @@
+use pumpkin_plugin_api::prelude::*;
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
@@ -37,15 +38,8 @@ pub fn get_limit_for(nick: &str) -> usize {
     s.player_overrides
         .get(&nick.to_lowercase())
         .copied()
-        .unwrap_or(s.config_default_limit_fallback(s.default_limit))
+        .unwrap_or(s.default_limit)
 }
-
-trait DefaultFallback {
-    fn config_default_limit_fallback(&self, v: usize) -> usize {
-        v
-    }
-}
-impl DefaultFallback for State {}
 
 pub fn excess_totems(nick: &str, current_totems: usize) -> usize {
     current_totems.saturating_sub(get_limit_for(nick))
@@ -73,4 +67,22 @@ pub fn handle_op_command(is_op: bool, args: &[&str]) -> Result<String, &'static 
         }
         _ => Err("Uso: /totemlimiter <quantidade|res> ou /totemlimiter <nick> <quantidade>"),
     }
+}
+
+#[derive(Default)]
+struct TotemLimiterPlugin;
+
+#[plugin_impl]
+impl Plugin for TotemLimiterPlugin {
+    fn on_load(&mut self, _server: &ServerApi) -> Result<(), String> {
+        tracing::info!("TotemLimiter carregado.");
+        Ok(())
+    }
+}
+
+metadata! {
+    name: "totem_limiter",
+    version: "0.1.0",
+    authors: ["TakiroWD"],
+    description: "Limita a quantidade de totens por jogador no Pumpkin."
 }
