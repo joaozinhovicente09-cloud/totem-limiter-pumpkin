@@ -177,7 +177,7 @@ impl CommandHandler for HelpExecutor {
         _args: ConsumedArgs,
     ) -> Result<i32, CommandError> {
         sender.send_message(TextComponent::text(
-            "Uso: /totemlimiter <quantidade|res|status> ou /totemlimiter <nick> <quantidade>",
+            "Uso: /totemlimiter <quantidade|res|status> ou /totemlimiter player <nick> <quantidade>",
         ));
         Ok(1)
     }
@@ -300,9 +300,11 @@ impl Plugin for TotemLimiterPlugin {
                 .execute(SetDefaultExecutor),
         )
         .then(
-            CommandNode::argument("nick", &ArgumentType::String(StringType::SingleWord)).then(
-                CommandNode::argument("quantidade", &ArgumentType::Integer((Some(0), None)))
-                    .execute(SetPlayerExecutor),
+            CommandNode::literal("player").then(
+                CommandNode::argument("nick", &ArgumentType::String(StringType::SingleWord)).then(
+                    CommandNode::argument("quantidade", &ArgumentType::Integer((Some(0), None)))
+                        .execute(SetPlayerExecutor),
+                ),
             ),
         );
 
